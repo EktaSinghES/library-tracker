@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library Tracker</title>
+<style>
+  :root { --ink:#1f2933; --muted:#616e7c; --line:#e4e7eb; --accent:#2f6fde; --bad:#c62828; --bg:#f7f8fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:16px 24px; display:flex; align-items:baseline; gap:12px; }
+  header h1 { margin:0; font-size:20px; }
+  header small { color:var(--muted); }
+  main { max-width:1000px; margin:0 auto; padding:24px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:24px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  .stat b { display:block; font-size:26px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:13px; }
+  .stat.bad b { color:var(--bad); }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:24px; }
+  section h2 { margin:0 0 12px; font-size:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:13px; }
+  td.num { font-variant-numeric:tabular-nums; }
+  tr.overdue td { color:var(--bad); }
+  input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  button { padding:6px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.4; cursor:default; }
+  .row { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .msg { color:var(--muted); min-height:1.5em; }
+  @media (max-width:640px) { .stats { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body>
+<header><h1>Library Tracker</h1><small>{{ version }}</small></header>
+<main>
+  <div class="stats">
+    <div class="stat"><b id="s-titles">–</b><span>Titles</span></div>
+    <div class="stat"><b id="s-copies">–</b><span>Total copies</span></div>
+    <div class="stat"><b id="s-loan">–</b><span>On loan</span></div>
+    <div class="stat" id="s-overdue-box"><b id="s-overdue">–</b><span>Overdue</span></div>
+  </div>
+
+  <section>
+    <h2>Catalogue</h2>
+    <div class="row">
+      <input id="q" placeholder="Search title or author" size="30">
+      <input id="member" placeholder="Your name (to borrow)" size="20">
+    </div>
+    <table><thead><tr><th>Title</th><th>Author</th><th>Available</th><th></th></tr></thead>
+      <tbody id="books"></tbody></table>
+  </section>
+
+  <section>
+    <h2>Active loans</h2>
+    <table><thead><tr><th>Book</th><th>Member</th><th>Due</th><th></th></tr></thead>
+      <tbody id="loans"></tbody></table>
+  </section>
+
+  {% if demo %}
+  <section>
+    <h2>Demo controls</h2>
+    <div class="row">
+      <button class="ghost" onclick="demo('overdue')">Create 12 overdue loans</button>
+      <button class="ghost" onclick="demo('return-all')">Return all loans</button>
+    </div>
+  </section>
+  {% endif %}
+  <p class="msg" id="msg"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const say = (t) => { $('msg').textContent = t; };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: {'Content-Type': 'application/json'}, ...opts });
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.error || r.statusText);
+  return body;
+}
+
+async function loadBooks() {
+  const books = await api('/api/books?q=' + encodeURIComponent($('q').value));
+  $('books').innerHTML = books.map(b => `<tr>
+    <td>${esc(b.title)}</td><td>${esc(b.author)}</td>
+    <td class="num">${b.available} / ${b.copies}</td>
+    <td><button ${b.available ? '' : 'disabled'} onclick="borrow(${b.id})">Borrow</button></td></tr>`).join('')
+    || '<tr><td colspan="4">No books found.</td></tr>';
+}
+
+async function loadLoans() {
+  const loans = await api('/api/loans');
+  $('loans').innerHTML = loans.map(l => `<tr class="${l.overdue ? 'overdue' : ''}">
+    <td>${esc(l.title)}</td><td>${esc(l.member)}</td>
+    <td>${new Date(l.due_at + 'Z').toLocaleDateString()}${l.overdue ? ' (overdue)' : ''}</td>
+    <td><button class="ghost" onclick="giveBack(${l.id})">Return</button></td></tr>`).join('')
+    || '<tr><td colspan="4">Nothing on loan.</td></tr>';
+}
+
+async function loadStats() {
+  const s = await api('/api/stats');
+  $('s-titles').textContent = s.titles; $('s-copies').textContent = s.total_copies;
+  $('s-loan').textContent = s.on_loan; $('s-overdue').textContent = s.overdue;
+  $('s-overdue-box').classList.toggle('bad', s.overdue > 0);
+}
+
+const refresh = () => Promise.all([loadBooks(), loadLoans(), loadStats()]).catch(e => say(e.message));
+
+async function borrow(id) {
+  const member = $('member').value.trim();
+  if (!member) { say('Enter your name first.'); $('member').focus(); return; }
+  try { const l = await api(`/api/books/${id}/borrow`, {method:'POST', body: JSON.stringify({member})});
+        say(`Borrowed "${l.title}", due ${new Date(l.due_at + 'Z').toLocaleDateString()}.`); }
+  catch (e) { say(e.message); }
+  refresh();
+}
+async function giveBack(id) {
+  try { const l = await api(`/api/loans/${id}/return`, {method:'POST'}); say(`Returned "${l.title}".`); }
+  catch (e) { say(e.message); }
+  refresh();
+}
+async function demo(action) {
+  try { say(JSON.stringify(await api('/api/demo/' + action, {method:'POST', body:'{}'}))); }
+  catch (e) { say(e.message); }
+  refresh();
+}
+let t; $('q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(loadBooks, 250); });
+refresh();
+</script>
+</body>
+</html>
