@@ -1,0 +1,26 @@
+# Local development: docker compose up --build, then open http://localhost:5000
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: library
+      POSTGRES_PASSWORD: library
+      POSTGRES_DB: library
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "library"]
+      interval: 3s
+  redis:
+    image: redis:7-alpine
+  app:
+    build: ./app
+    ports: ["5000:5000"]
+    environment:
+      DB_HOST: postgres
+      DB_USER: library
+      DB_PASSWORD: library
+      DB_NAME: library
+      REDIS_URL: redis://redis:6379/0
+      DEMO_MODE: "true"
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
