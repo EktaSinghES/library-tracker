@@ -1,0 +1,64 @@
+# Demo credentials only. For anything real, use Sealed Secrets or External Secrets.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-credentials
+  namespace: library
+type: Opaque
+stringData:
+  POSTGRES_USER: library
+  POSTGRES_PASSWORD: library-demo-password
+  POSTGRES_DB: library
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: library
+spec:
+  clusterIP: None          # headless service for the StatefulSet
+  selector: {app: postgres}
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: library
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom:
+            - secretRef: {name: postgres-credentials}
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec: {command: ["pg_isready", "-U", "library"]}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:      # data survives pod restarts
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
